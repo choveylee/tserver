@@ -166,6 +166,14 @@ func DefaultKeyGetter(ginContext *gin.Context) string {
 func maskedClientIPKey(ginContext *gin.Context, limiter *tlimiter.Limiter) string {
 	key := DefaultKeyGetter(ginContext)
 	clientIP := net.ParseIP(key)
+	if key == "" {
+		// Gin cannot parse scoped IPv6 peers. Fall back to the socket
+		// address alone, without trusting additional forwarding headers.
+		clientIP = tlimiter.GetIP(ginContext.Request)
+		if clientIP != nil {
+			key = clientIP.String()
+		}
+	}
 	mask := limiter.Options.IPv6Mask
 	if clientIP.To4() != nil {
 		mask = limiter.Options.IPv4Mask

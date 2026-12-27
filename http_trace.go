@@ -59,9 +59,11 @@ func prepareHTTPTrace(ginContext *gin.Context) {
 func serveTracedRequest(ginContext *gin.Context) {
 	value, _ := ginContext.Get(httpTraceKey{})
 	state := value.(*httpTraceState)
-	baseCtx := state.request.Context()
-	ginContext.Request = state.request.WithContext(ginContext.Request.Context())
-	ginContext.Next()
+	original := state.request
+	baseCtx := original.Context()
+	traced := original.WithContext(ginContext.Request.Context())
+	ginContext.Request = traced
+	serveApplication(ginContext, original, traced)
 
 	state.request = ginContext.Request.WithContext(baseCtx)
 	ginContext.Request = state.telemetry.WithContext(ginContext.Request.Context())
@@ -71,4 +73,21 @@ func serveTracedRequest(ginContext *gin.Context) {
 		ginContext.Errors = nil
 		_ = ginContext.Error(errors.New("tserver: HTTP handler reported an error"))
 	}
+}
+
+// serveApplication removes uploads parsed on request copies before switching
+// back to telemetry. net/http only cleans up the original request's form.
+func serveApplication(ginContext *gin.Context, original, traced *http.Request) {
+	defer func() {
+		if form := traced.MultipartForm; form != nil && form != original.MultipartForm {
+			_ = form.RemoveAll()
+		}
+		if active := ginContext.Request; active != nil {
+			if form := active.MultipartForm; form != nil && form != original.MultipartForm && form != traced.MultipartForm {
+				_ = form.RemoveAll()
+			}
+		}
+	}()
+
+	ginContext.Next()
 }
